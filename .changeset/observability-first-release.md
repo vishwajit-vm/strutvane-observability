@@ -1,5 +1,0 @@
----
-"@strutvane/observability": minor
----
-
-First release of `@strutvane/observability` for `@strutvane/framework` 0.4: OpenTelemetry traces (a server span per request named by the route template, query child spans, consumer spans for processed jobs, W3C `traceparent` continued) and metrics (request, query and job duration histograms, a job event counter), exported over OTLP/HTTP with JSON bodies by a built-in exporter with no runtime dependencies. It is off until `OTEL_EXPORTER_OTLP_ENDPOINT` (or the config) is set, honours the standard `OTEL_*` variables, redacts every exported string, never exports SQL bindings, bodies or credential headers, and drops data instead of slowing requests when the collector is down. A Prometheus endpoint (`/_strutvane/metrics`) is closed unless `OBSERVABILITY_METRICS_TOKEN` (32+ characters) or a bound gate admits the caller. `node strut install:observability` writes the config, empty env keys and the provider.
