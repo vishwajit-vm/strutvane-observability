@@ -43,12 +43,12 @@ What you get:
 | `strutvane.queue.jobs` (counter) | | queue, job, event |
 | `strutvane.observability.dropped` (counter) | | signal, reason |
 
-Upstream `traceparent` headers are continued. The standard `OTEL_*` variables work: `OTEL_SDK_DISABLED`, `OTEL_TRACES_SAMPLER(_ARG)`, `OTEL_TRACES_EXPORTER`/`OTEL_METRICS_EXPORTER=none`, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_BSP_*`, `OTEL_METRIC_EXPORT_INTERVAL`, per-signal endpoints, headers and timeouts. Only `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` is spoken (collectors accept it on port 4318); any other protocol keeps export off with a warning.
+Upstream `traceparent` headers are continued only when the app trusts the proxies in front of it (`TRUST_PROXY` or `config('app.trustProxy')`; set `acceptTraceparent` in `config/observability.ts` to decide yourself), and the local sampling ratio always applies. Collector headers (`OTEL_EXPORTER_OTLP_HEADERS`) are sent only to an `https` collector or one on this machine. The standard `OTEL_*` variables work: `OTEL_SDK_DISABLED`, `OTEL_TRACES_SAMPLER(_ARG)`, `OTEL_TRACES_EXPORTER`/`OTEL_METRICS_EXPORTER=none`, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_BSP_*`, `OTEL_METRIC_EXPORT_INTERVAL`, per-signal endpoints, headers and timeouts. Only `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` is spoken (collectors accept it on port 4318); any other protocol keeps export off with a warning.
 
 ## The Prometheus endpoint (closed by default)
 
 ```dotenv
-OBSERVABILITY_METRICS_TOKEN=<at least 32 random characters>
+OBSERVABILITY_METRICS_TOKEN=<at least 32 random characters, e.g. from: openssl rand -hex 32>
 ```
 
 ```yaml

@@ -16,7 +16,7 @@ OTEL_SERVICE_NAME=shop
 OBSERVABILITY_METRICS_TOKEN=<32+ random characters> # optional: opens GET /_strutvane/metrics to Prometheus
 ```
 
-- **Traces:** one server span per HTTP request (named by the route template), a child span per SQL statement, a consumer span per processed queue job. W3C `traceparent` from an upstream service is continued.
+- **Traces:** one server span per HTTP request (named by the route template), a child span per SQL statement, a consumer span per processed queue job. W3C `traceparent` from an upstream service is continued when the app trusts the proxies in front of it.
 - **Metrics:** request duration, query duration and job duration histograms plus a job outcome counter, named after the OpenTelemetry semantic conventions.
 - **Export:** OTLP/HTTP with JSON bodies, batched, bounded, with timeouts; it drops data rather than slow the app.
 - **Metrics endpoint:** the same metrics in the Prometheus text format, closed unless the app sets a bearer token or binds a gate.
@@ -27,7 +27,7 @@ The inspector (development, stored in the app's database, browsable) and this pa
 
 | Signal | Source (public framework seam) | Exported as |
 |---|---|---|
-| HTTP server span + `http.server.request.duration` | hooks `http.onRequest` (start time, incoming `traceparent`, keyed by the `Request` object) + `http.onResponse` (status, route template, request id) | span kind SERVER; histogram (s) by method, route, status |
+| HTTP server span + `http.server.request.duration` | hooks `http.onRequest` (a timing hook ordered before `auth.identity`: start time, incoming `traceparent`, the request id from `currentContext()`, keyed by the `Request` object) + `http.onResponse` (status, route template) | span kind SERVER; histogram (s) by method, route, status |
 | DB span + `db.client.operation.duration` | `Connection.onQuery` on `DatabaseConnectionToken`; parented through `currentContext().requestId` | span kind CLIENT, child of the request's span; histogram (s) by system and operation |
 | Job span + `messaging.process.duration` + `strutvane.queue.jobs` | `QueueManager.listen` (RFC-0006 §12): `queue.job.processed`, `failed`, `released` (spans and histogram); every job event (counter) | span kind CONSUMER; histogram (s) by queue, job, outcome; counter by queue, job, event |
 | Self-monitoring `strutvane.observability.dropped` | the package's own queues | counter by signal and reason |
@@ -64,7 +64,7 @@ What we give up, on purpose: the `@opentelemetry/api` global tracer (an app's ow
 | `OTEL_SDK_DISABLED=true` | everything off | false |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | base URL; `/v1/traces` and `/v1/metrics` are appended | unset → **no export** |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `…_METRICS_ENDPOINT` | per-signal URL, used as is | — |
-| `OTEL_EXPORTER_OTLP_HEADERS` (+ `_TRACES_`, `_METRICS_`) | `k=v,k2=v2` (percent-decoded) request headers, e.g. a vendor API key; **never logged** | none |
+| `OTEL_EXPORTER_OTLP_HEADERS` (+ `_TRACES_`, `_METRICS_`) | `k=v,k2=v2` (percent-decoded) request headers, e.g. a vendor API key; **never logged**; sent only to an `https` collector or one on this machine (`localhost`, `127.x`, `[::1]`), otherwise dropped with a warning naming the variable | none |
 | `OTEL_EXPORTER_OTLP_TIMEOUT` (+ per signal) | export timeout, ms | 10,000 |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | only `http/json` is supported; any other value keeps export **off** with one warning (sending JSON to a protobuf-only endpoint would fail silently) | `http/json` |
 | `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | `none` switches that signal off; `otlp` (default) | `otlp` |
@@ -74,9 +74,10 @@ What we give up, on purpose: the `@opentelemetry/api` global tracer (an app's ow
 | `OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, `OTEL_BSP_SCHEDULE_DELAY` | span queue bound, batch size, flush interval | 2,048 / 512 / 5,000 ms |
 | `OTEL_BSP_EXPORT_TIMEOUT`, `OTEL_METRIC_EXPORT_TIMEOUT` | export timeout when neither `OTEL_EXPORTER_OTLP_<SIGNAL>_TIMEOUT` nor `OTEL_EXPORTER_OTLP_TIMEOUT` is set | 10,000 ms |
 | `OTEL_METRIC_EXPORT_INTERVAL` | metric push interval | 60,000 ms |
-| `OBSERVABILITY_METRICS_TOKEN` | bearer token for the Prometheus endpoint (≥ 32 characters) | unset → endpoint closed |
+| `OBSERVABILITY_METRICS_TOKEN` | bearer token for the Prometheus endpoint (≥ 32 characters, no whitespace, at least 10 distinct characters; `openssl rand -hex 32` qualifies) | unset → endpoint closed |
+| `config.acceptTraceparent` | continue an upstream `traceparent` | only when the app trusts proxies (`config('app.trustProxy')` or `TRUST_PROXY` a positive whole number) |
 
-**Invalid values** (a non-number, a malformed URL, a URL with credentials in it, a token shorter than 32 characters) never fail the boot: the affected part stays off and boot logs one warning naming the variable, never its value. Telemetry must not take an app down. An invalid `config/observability.ts` (unknown key, wrong type) does fail the boot, naming the setting: that file is code the developer wrote.
+**Invalid values** (a non-number, a malformed URL, a URL with credentials in it, a token shorter than 32 characters or with too little variety) never fail the boot: the affected part stays off and boot logs one warning naming the variable, never its value. Telemetry must not take an app down. An invalid `config/observability.ts` (unknown key, wrong type) does fail the boot, naming the setting: that file is code the developer wrote.
 
 Deviation from the specification: the spec's default protocol is `http/protobuf`; ours is `http/json` (the only one we speak). Collectors accept both on 4318.
 
@@ -84,8 +85,8 @@ Deviation from the specification: the spec's default protocol is `http/protobuf`
 
 - **Span attributes** are built from a fixed list per span type; every string value passes the free-text redactor (`Bearer`/`Basic` credentials, credentials in URLs, sensitive `key=value` pairs, JWTs; the same patterns as the inspector and queue-dashboard, copied because the framework's `redactString` is not exported) and is cut to 1,024 characters (SQL to 2,000).
 - **Paths:** spans and metrics carry the matched **route template** (`/reset-password/{token}`), never the concrete path or the query string. Unmatched requests carry no route (the span is named by the method only).
-- **SQL:** the text is parameterised by the framework; every hand-written string literal is replaced by `?`, then the text is redacted and cut. **Bindings are never exported** (only their count).
-- **Headers:** none by default. The app may allow-list request headers (`headers: ['user-agent']`), exported as `http.request.header.<name>`; `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-csrf-token`, `x-xsrf-token` and `x-api-key` are refused even when listed.
+- **SQL:** the text is parameterised by the framework; every hand-written literal is replaced by `?` (single-quoted and `E'…'` strings, Postgres dollar-quoted strings, MySQL/MariaDB double-quoted strings with backslash escapes, and numbers; Postgres double-quoted identifiers and `$1`/`?1` placeholders are kept), then the text is redacted and cut. **Bindings are never exported** (only their count).
+- **Headers:** none by default. The app may allow-list request headers (`headers: ['user-agent']`), exported as `http.request.header.<name>`; refused even when listed: `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-csrf-token`, `x-xsrf-token`, `x-api-key`, `x-auth-token`, `x-amz-security-token`, `cf-access-jwt-assertion`, `x-goog-iap-jwt-assertion`; the client-address headers `x-forwarded-for`, `x-real-ip`, `cf-connecting-ip`, `forwarded`, `true-client-ip` (personal data); and any name the framework's sensitive-key matcher flags (`*token*`, `*secret*`, …).
 - **Bodies, actor ids, IP addresses, tenant ids:** never exported (personal data; a tenant id is also a high-cardinality label).
 - **Resource attributes** from `OTEL_RESOURCE_ATTRIBUTES`: keys checked with the framework's `sensitiveKeyMatcher`, values redacted.
 - **Collector headers and the metrics token** are secrets: they are never logged, never put in an error, never exported as attributes. Warnings name the collector by its origin only.
@@ -94,9 +95,9 @@ Deviation from the specification: the spec's default protocol is `http/protobuf`
 ## 6. Backpressure and failure
 
 - **Spans** go into a bounded queue (`OTEL_BSP_MAX_QUEUE_SIZE`). A full queue drops the new span and counts it (`strutvane.observability.dropped{signal="traces",reason="queue_full"}`); recording never waits. A batch is sent when it reaches `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` or every `OTEL_BSP_SCHEDULE_DELAY`; **one export in flight** at a time per signal.
-- **Children waiting for their request** (a query span can't know its trace id until `http.onResponse` gives the request id and the `Request`): kept per request id, at most 128 per request and 1,000 open requests; older entries are evicted after 5 minutes. What doesn't fit is dropped and counted.
+- **Nothing is held for later.** The framework runs the whole request, `http.onRequest` hooks included, inside its request context, so the timing hook registers the request's root under `currentContext().requestId` and each query or job span attaches to it at once. Spans of untraced, unsampled or ignored requests (ignored paths, `record.requests: false`, the metrics endpoint's own access check) are discarded immediately. The table of running requests is bounded globally (10,000); past it a request still gets its server span but no children. A request id shared by two running requests (an upstream `X-Request-Id` from a trusted proxy can repeat) attaches to neither, and ending one never removes the other's entry; such spans are dropped and counted (`reason="untracked_child"`).
 - **Export** is a `fetch` with `AbortSignal.timeout`, `redirect: 'error'` (a redirect must not carry vendor headers elsewhere), the response body discarded. A failure (refused, timeout, non-2xx) drops that batch, counts it (`reason="export_failed"`), and logs **one warning per minute at most** through the framework logger (`observability: export failed`, with the signal, the collector origin and the HTTP status or error name; never the headers or the body). No retries in 0.1: retrying grows memory exactly when the collector is down.
-- **Timers are `unref()`ed**: telemetry never keeps a process alive. **Shutdown** stops the timers and makes one last flush bounded by the export timeout.
+- **Timers are `unref()`ed**: telemetry never keeps a process alive. **Shutdown** stops the timers and makes one last flush and push under one overall deadline (the export timeout, at most 5 s); whatever is still queued then is dropped and counted.
 - **Metrics** are aggregated in memory (cumulative temporality: Prometheus-friendly, and a lost push loses nothing because the next one carries the totals).
 - **Every hook and listener** swallows its own errors (rate-limited warning with the error name): telemetry never fails a request or a job (hooks are registered `failSoft`).
 
@@ -104,7 +105,7 @@ Deviation from the specification: the spec's default protocol is `http/protobuf`
 
 `GET {path}` (default `/_strutvane/metrics`), served by an `http.onRequest` handler (`observability.metrics`, after `auth.identity`):
 
-- **Closed** unless the app sets `OBSERVABILITY_METRICS_TOKEN` (≥ 32 characters) or binds a gate (`ObservabilityMetricsGateToken`); `permissionGate()` admits a signed-in platform actor (no tenant: metrics cross tenants) whom the `PermissionProvider` grants exactly `observability.view` (wildcard grants refused, as in the inspector).
+- **Closed** unless the app sets `OBSERVABILITY_METRICS_TOKEN` (≥ 32 characters with enough variety: a short or repetitive value is refused at boot with a warning) or binds a gate (`ObservabilityMetricsGateToken`); `permissionGate()` admits a signed-in platform actor (no tenant: metrics cross tenants) whom the `PermissionProvider` grants exactly `observability.view` (wildcard grants refused, as in the inspector).
 - The token is compared in constant time (SHA-256 of both sides, `timingSafeEqual`), from `Authorization: Bearer …` only (never a query parameter: URLs end up in logs).
 - **Denied, wrong token, or a failing gate:** the handler does not answer, so the app's own 404 does: a closed endpoint looks like a missing path.
 - Only `GET` and `HEAD`; other methods are `405 observability_method_not_allowed` for admitted callers. Answers carry `Cache-Control: no-store`.
@@ -129,7 +130,7 @@ Already filed from the inspector/dashboards work (framework#40–#42) and still 
 
 | Gap | Effect on 0.1 | Proposed seam |
 |---|---|---|
-| `http.onRequest` runs before the request context exists and its payload has no request id | the request's span ids can't be known when its first query runs; child spans wait (bounded) for `http.onResponse` to join them | put `requestId` on `HttpRequestHookPayload` (it is already computed before the hook runs) |
+| Requests answered before the `http.onRequest` hooks run (kernel stages such as the CSRF check or middleware) | such requests have no start time and no server span | a first-stage hook (or a start timestamp on `RequestContext`) |
 | `RequestContext.traceId` is set to the request id, not a W3C trace id, and incoming `traceparent` is ignored | the package parses `traceparent` itself; logs and traces carry different ids | accept `traceparent` in the kernel (with the same trusted-proxy rule as `X-Request-Id`), put the W3C trace id in `traceId`, and let a provider supply the span id |
 | `QueryEvent` has only `durationMs` (no start time) | query span start is computed as end − duration (accurate to the event loop delay) | add `startedAt` (epoch ms) to `QueryEvent` |
 | No `queue.job.*` metadata seam (envelope headers) | job spans start new traces; no link back to the request that dispatched them | let a provider add and read envelope metadata (`traceparent`) on dispatch and process |
@@ -150,7 +151,10 @@ Already filed from the inspector/dashboards work (framework#40–#42) and still 
 | **Collector credentials leak** (`OTEL_EXPORTER_OTLP_HEADERS`) | never logged; warnings name the origin only; `redirect: 'error'`; URLs with credentials refused | `test/settings.test.ts`, `test/exporter.test.ts` |
 | **Metrics endpoint public / enumerable** | closed by default; bearer token ≥ 32 chars, constant-time compare; denied = app's own 404; wildcard grants and tenant actors refused | `test/access.test.ts`, `test/provider.test.ts` ("metrics endpoint (attack-style)") |
 | **Collector down or slow blocks requests** | bounded queue, drop-not-block, one export in flight, timeout, no retries, unref'd timers | `test/exporter.test.ts`, `test/provider.test.ts` ("collector down/slow") |
-| **Memory growth / cardinality explosion** (random paths, methods, job names) | route templates only, normalised methods, `maxSeries` overflow series, bounded pending children | `test/metrics.test.ts`, `test/tracer.test.ts` |
-| **Forced sampling via `traceparent`** | the queue bound caps the cost; `acceptTraceparent: false` ignores upstream context; malformed headers ignored | `test/traceparent.test.ts` (fuzzed), `test/provider.test.ts` |
+| **Memory growth / cardinality explosion** (random paths, methods, job names) | route templates only, normalised methods, `maxSeries` overflow series, nothing held per request, a bounded running-request table | `test/metrics.test.ts`, `test/tracer.test.ts` |
+| **Upstream trace context from untrusted callers** | `traceparent` continued only behind trusted proxies (or by explicit config); the local ratio is always a ceiling, keyed per process; the queue bound caps the cost; malformed headers ignored | `test/traceparent.test.ts` (fuzzed), `test/provider.test.ts`, `test/hardening.test.ts` |
+| **Requests not measured** (answered by an earlier hook) | the timing hook runs before `auth.identity` | `test/provider.test.ts` ("requests answered by earlier hooks") |
+| **Shared request ids** | ambiguous ids attach to no request; entries released only by their own request | `test/tracer.test.ts` |
+| **Collector headers in clear text, slow shutdown** | headers only over https or loopback; one shutdown deadline | `test/hardening.test.ts` |
 | **Parser abuse** (`traceparent`, `OTEL_*` lists) | strict grammars, length caps, fuzzed with fast-check | `test/traceparent.test.ts`, `test/settings.test.ts` |
 | **Telemetry breaks the app** | every hook and listener swallows and rate-limits errors; invalid env keeps the part off instead of failing boot | `test/provider.test.ts` |

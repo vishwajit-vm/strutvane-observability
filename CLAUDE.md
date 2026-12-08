@@ -22,7 +22,7 @@ OpenTelemetry for Strutvane apps: traces (request, query, job spans) and metrics
 | `src/settings.ts` | `config/observability.ts` (strict: throws) + `OTEL_*` env (lenient: warnings by name) |
 | `src/provider.ts` | Service provider: off unless configured; lazily imports `runtime.ts` |
 | `src/runtime.ts` | Instruments, tracer, exporters, endpoint; wiring to hooks, `onQuery`, `queue.listen` |
-| `src/tracer.ts` | Joins query/job children (by request id) to the server span (by `Request`), bounded |
+| `src/tracer.ts` | Attaches query/job children at once to the running request (context request id); bounded table, nothing held |
 | `src/spans.ts` | Attribute builders (semantic conventions), header refuse-list, SQL literal stripping |
 | `src/exporter.ts` | `postJson`, `SpanBatcher` (bounded, one in flight), `MetricPusher` |
 | `src/otlp.ts`, `src/prometheus.ts` | OTLP JSON and Prometheus text encoders |
@@ -38,7 +38,8 @@ OpenTelemetry for Strutvane apps: traces (request, query, job spans) and metrics
 
 ## Gotchas
 
-- `http.onRequest` has no request id and runs before `currentContext()` exists; only `http.onResponse` has both the `Request` and the id. That's why children are held per request id in `Tracer` (RFC §9).
+- The framework (0.4) runs `http.onRequest` hooks inside the request context, so the timing hook (ordered before `auth.identity`) keys the root by `currentContext().requestId`; children attach at once and nothing is held. A request id shared by two running requests attaches to neither (RFC §6).
+- The metrics endpoint hook stays after `auth.identity` (the gate needs the actor); only the timing hook runs before it.
 - Route templates use the framework's `{param}` syntax (`/posts/{id}`), not `:param`.
 - Never log env values, collector headers or the metrics token: warnings name the variable or the collector origin only.
 - Anything on the request path must be synchronous and O(1): never await the network there.
