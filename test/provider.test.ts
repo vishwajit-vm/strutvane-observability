@@ -3,6 +3,9 @@
  * a real local collector over HTTP, the metrics endpoint's access rules (attack-style), and the
  * app staying fast and healthy when the collector is down or slow.
  */
+import { randomBytes } from 'node:crypto'
+import { HTTP_HOOKS, type HttpRequestHookPayload } from '@strutvane/framework/contracts'
+import { HooksToken } from '@strutvane/framework/core'
 import { sql } from '@strutvane/framework/database'
 import { describe, expect, it } from 'vitest'
 import { TelemetryToken } from '../src/provider.ts'
@@ -16,7 +19,7 @@ import {
 } from './helpers/app.ts'
 import { attributesOf, type Collector, spansOf, startCollector } from './helpers/collector.ts'
 
-const TOKEN = 'mt_'.padEnd(40, 'k') // a test-only token, generated shape, never a real secret
+const TOKEN = randomBytes(32).toString('hex') // generated per run, never a real secret
 const METRICS = '/_strutvane/metrics'
 
 async function collector(mode?: Parameters<typeof startCollector>[0]): Promise<Collector> {
@@ -155,8 +158,8 @@ describe('traces and metrics over OTLP/HTTP', () => {
     expect(raw).not.toContain('http.request.header.authorization')
   })
 
-  it('continues an upstream traceparent and marks 5xx as errors', async () => {
-    const { fixture, otel } = await tracedApp()
+  it('continues an upstream traceparent behind trusted proxies and marks 5xx as errors', async () => {
+    const { fixture, otel } = await tracedApp({ TRUST_PROXY: '1' })
     await fixture.call('/boom', {
       headers: { traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' },
     })
@@ -168,8 +171,17 @@ describe('traces and metrics over OTLP/HTTP', () => {
     expect(attributesOf(server ?? {})['error.type']).toBe('503')
   })
 
-  it('acceptTraceparent: false starts a new trace; always_off exports no spans but still counts', async () => {
-    const { fixture, otel } = await tracedApp({}, { acceptTraceparent: false })
+  it('upstream trace context is ignored by default and with acceptTraceparent: false; always_off exports no spans but still counts', async () => {
+    const plain = await tracedApp()
+    await plain.fixture.call('/boom', {
+      headers: { traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' },
+    })
+    await plain.fixture.telemetry().flush()
+    const own = spansOf(plain.otel.on('/v1/traces')).find((s) => s['kind'] === 2)
+    expect(own?.['traceId']).not.toBe('4bf92f3577b34da6a3ce929d0e0e4736')
+    expect(own).not.toHaveProperty('parentSpanId')
+
+    const { fixture, otel } = await tracedApp({ TRUST_PROXY: '1' }, { acceptTraceparent: false })
     await fixture.call('/boom', {
       headers: { traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' },
     })
@@ -377,5 +389,77 @@ describe('shutdown', () => {
     expect(otel.on('/v1/traces')).toHaveLength(0)
     await fixture.app.shutdown()
     expect(spansOf(otel.on('/v1/traces')).length).toBeGreaterThan(0)
+  })
+})
+
+describe('requests answered by earlier hooks, ignored requests', () => {
+  /** An app with a hook named like the auth package's that answers some paths itself. */
+  async function withAnsweringHook(settings?: Record<string, unknown>) {
+    const traced = await tracedApp({}, settings)
+    const { fixture } = traced
+    fixture.app.make(HooksToken).on(
+      HTTP_HOOKS.request,
+      async (payload, control) => {
+        const p = payload as HttpRequestHookPayload
+        if (!new URL(p.request.url).pathname.startsWith('/api/auth/')) return undefined
+        await fixture.connection.run(sql`SELECT 2 AS session_lookup`)
+        control.stop()
+        const answered: HttpRequestHookPayload = {
+          ...p,
+          response: Response.json({ signedIn: false }, { status: 401 }),
+        }
+        return answered
+      },
+      { name: 'auth.identity' },
+    )
+    return traced
+  }
+
+  it('times and traces a request an earlier hook answers, with its queries', async () => {
+    const { fixture, otel } = await withAnsweringHook()
+    const response = await fixture.call('/api/auth/session')
+    expect(response.status).toBe(401)
+    await fixture.telemetry().flush()
+    const spans = spansOf(otel.on('/v1/traces'))
+    const server = spans.find((s) => s['kind'] === 2)
+    expect(server).toBeDefined()
+    expect(attributesOf(server ?? {})['http.response.status_code']).toBe('401')
+    const query = spans.find((s) => s['kind'] === 3)
+    expect(query?.['parentSpanId']).toBe(server?.['spanId'])
+    const metrics = JSON.stringify(otel.on('/v1/metrics').map((r) => r.body))
+    expect(metrics).toContain('"intValue":"401"')
+    expect(fixture.telemetry().tracer.activeRequests).toBe(0)
+  })
+
+  it('holds nothing for ignored paths or with record.requests: false', async () => {
+    for (const settings of [
+      { ignorePaths: ['/posts', '/api/auth'] },
+      { record: { requests: false } },
+    ]) {
+      const { fixture, otel } = await withAnsweringHook(settings)
+      await fixture.call('/posts/1')
+      await fixture.call('/api/auth/session')
+      expect(fixture.telemetry().tracer.activeRequests).toBe(0)
+      await fixture.telemetry().flush()
+      expect(spansOf(otel.on('/v1/traces'))).toHaveLength(0)
+    }
+  })
+
+  it('queries made while the metrics endpoint decides access are not traced', async () => {
+    const otel = await collector()
+    let lookups = 0
+    const fixture = await obsApp({
+      env: { OTEL_EXPORTER_OTLP_ENDPOINT: otel.url, OTEL_METRIC_EXPORT_INTERVAL: '3600000' },
+      gate: async () => {
+        lookups++
+        await fixture.connection.run(sql`SELECT 3 AS gate_lookup`)
+        return false
+      },
+    })
+    for (let i = 0; i < 20; i++) await fixture.call(METRICS)
+    expect(lookups).toBe(20)
+    expect(fixture.telemetry().tracer.activeRequests).toBe(0)
+    await fixture.telemetry().flush()
+    expect(spansOf(otel.on('/v1/traces')).filter((s) => s['kind'] === 3)).toHaveLength(0)
   })
 })

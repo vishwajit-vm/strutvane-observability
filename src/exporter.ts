@@ -168,6 +168,16 @@ export class SpanBatcher {
     if (this.#timer !== undefined) clearInterval(this.#timer)
     this.#timer = undefined
     await this.flush()
+    this.abandon()
+  }
+
+  /**
+   * Stop accepting spans and drop (counting) whatever is still queued. The runtime calls it when
+   * its overall shutdown deadline passes, so a slow collector can't hold shutdown open.
+   */
+  abandon(): void {
+    if (this.#timer !== undefined) clearInterval(this.#timer)
+    this.#timer = undefined
     this.#stopped = true
     if (this.#queue.length > 0) {
       this.#options.onDrop(this.#queue.length, 'export_failed')

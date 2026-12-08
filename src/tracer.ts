@@ -1,23 +1,25 @@
 /**
  * Builds span trees from the framework's separate signals.
  *
- * **The problem:** `http.onRequest` sees the `Request` (and its `traceparent`) but not the
- * request id; `Connection.onQuery` sees only the request id (`currentContext()`); and only
- * `http.onResponse` sees both (RFC §9, first gap). So:
+ * The framework's `Application.handle()` runs every request, its `http.onRequest` hooks
+ * included, inside a request context (`currentContext().requestId`). So:
  *
- * 1. `startRequest(request)` decides the trace (continue `traceparent` or start one, then sample)
- *    and notes the start time, keyed by the `Request` object (a `WeakMap`: nothing leaks if the
- *    response hook never runs).
- * 2. `child(requestId, span)` holds child spans per request id until the request ends. Bounded:
- *    at most {@link TracerOptions.maxChildrenPerRequest} per request and
- *    {@link TracerOptions.maxPendingRequests} requests, each for at most
- *    {@link TracerOptions.pendingTtlMs}; what doesn't fit is dropped and counted.
- * 3. `endRequest(...)` emits the server span and its children with the right trace and parent
- *    ids, then remembers the request's ids for a while, so a child that ends after the response
- *    (an after-commit query) still joins its trace.
+ * 1. `startRequest(request, requestId)` runs in the earliest request hook (before
+ *    `auth.identity`, so requests that hook answers are timed too). It decides the trace
+ *    (continue an accepted `traceparent` or start one, then sample) and notes the start time,
+ *    keyed by the `Request` object (a `WeakMap`: nothing leaks if the response hook never runs)
+ *    and, while the request runs, by its request id.
+ * 2. `child(requestId, span)` attaches a query or job span to the running request with that id
+ *    **at once** (it goes straight to the bounded export queue: nothing is held here). Children
+ *    of unknown, ignored or unsampled requests are discarded immediately.
+ * 3. `endRequest(request, …)` emits the server span and forgets the request id.
  *
- * Unsampled traces are never emitted, but their children are still held and discarded the same
- * way (memory is bounded either way).
+ * **One request id, one request.** A request id can come from a trusted proxy's
+ * `X-Request-Id`, so two running requests may share one. Such an id becomes ambiguous: children
+ * that carry it are discarded (counted) rather than attached to the wrong trace, and a request
+ * never replaces or removes another request's entry. The table of running requests is bounded
+ * ({@link TracerOptions.maxActiveRequests}); past the bound a request is still timed and gets its
+ * server span, but its children are discarded (counted).
  *
  * @module
  */
@@ -45,18 +47,16 @@ export interface SpanData {
 /** Options for {@link Tracer}. */
 export interface TracerOptions {
   readonly sampler: SamplerSettings
-  /** Continue an upstream `traceparent` (default true). */
+  /** Continue an upstream `traceparent` (decided by the runtime: trusted proxies or opt-in). */
   readonly acceptTraceparent: boolean
   /** Receives every finished, sampled span. Must not throw. */
   readonly emit: (span: FinishedSpan) => void
-  /** Called with the number of child spans dropped because a bound was reached. */
+  /** Called with the number of child spans discarded because of a bound or an ambiguous id. */
   readonly onDrop: (count: number) => void
   /** Epoch ms (fractional). */
   readonly now: () => number
-  readonly maxPendingRequests?: number
-  readonly maxChildrenPerRequest?: number
-  readonly pendingTtlMs?: number
-  readonly completedSize?: number
+  /** Most running requests whose children can be attached. Default 10,000. */
+  readonly maxActiveRequests?: number
 }
 
 interface Root {
@@ -65,55 +65,63 @@ interface Root {
   readonly parentSpanId: string | undefined
   readonly sampled: boolean
   readonly startMs: number
+  readonly requestId: string | undefined
 }
 
-interface Pending {
-  readonly createdAt: number
-  readonly children: SpanData[]
+/** A running request id: its root, or `undefined` when several running requests share it. */
+interface Active {
+  root: Root | undefined
+  count: number
 }
 
 /**
  * The tracer (see the module docs).
  *
  * @example
- * const tracer = new Tracer({ sampler, acceptTraceparent: true, emit: (s) => batcher.add(s), onDrop, now })
+ * const tracer = new Tracer({ sampler, acceptTraceparent: false, emit: (s) => batcher.add(s), onDrop, now })
  */
 export class Tracer {
   readonly #options: TracerOptions
-  readonly #maxPending: number
-  readonly #maxChildren: number
-  readonly #ttl: number
-  readonly #completedSize: number
+  readonly #maxActive: number
   readonly #started = new WeakMap<Request, Root>()
-  readonly #pending = new Map<string, Pending>()
-  readonly #completed = new Map<string, Root>()
+  readonly #active = new Map<string, Active>()
 
   constructor(options: TracerOptions) {
     this.#options = options
-    this.#maxPending = options.maxPendingRequests ?? 1_000
-    this.#maxChildren = options.maxChildrenPerRequest ?? 128
-    this.#ttl = options.pendingTtlMs ?? 300_000
-    this.#completedSize = options.completedSize ?? 1_000
+    this.#maxActive = options.maxActiveRequests ?? 10_000
   }
 
-  /** Requests whose children are being held (for tests and the self-monitoring docs). */
-  get pendingRequests(): number {
-    return this.#pending.size
+  /** Running requests whose children can be attached (for tests and docs). */
+  get activeRequests(): number {
+    return this.#active.size
   }
 
   /** Note the start of a request and decide its trace. */
-  startRequest(request: Request): void {
+  startRequest(request: Request, requestId: string | undefined): void {
+    if (this.#started.has(request)) return
     const parent: ParentContext | undefined = this.#options.acceptTraceparent
       ? parseTraceparent(request.headers.get('traceparent'))
       : undefined
     const traceId = parent?.traceId ?? newTraceId()
-    this.#started.set(request, {
+    const root: Root = {
       traceId,
       spanId: newSpanId(),
       parentSpanId: parent?.spanId,
       sampled: shouldSample(this.#options.sampler, traceId, parent),
       startMs: this.#options.now(),
-    })
+      requestId,
+    }
+    this.#started.set(request, root)
+    if (requestId === undefined) return
+    const existing = this.#active.get(requestId)
+    if (existing !== undefined) {
+      // Shared id: neither request may claim it.
+      existing.root = undefined
+      existing.count += 1
+      return
+    }
+    if (this.#active.size >= this.#maxActive) return
+    this.#active.set(requestId, { root, count: 1 })
   }
 
   /** When the request started (epoch ms), if `startRequest` saw it. */
@@ -122,23 +130,17 @@ export class Tracer {
   }
 
   /**
-   * End a request: emit its server span (named and described by the caller) and its children.
-   * A request `startRequest` never saw (another hook answered first) emits nothing.
+   * End a request: emit its server span (named and described by the caller). A request
+   * `startRequest` never saw emits nothing.
    */
   endRequest(
     request: Request,
-    requestId: string,
     span: Omit<SpanData, 'startMs' | 'endMs' | 'kind'> & { readonly kind: number },
   ): void {
     const root = this.#started.get(request)
-    const pending = this.#pending.get(requestId)
-    this.#pending.delete(requestId)
-    if (root === undefined) {
-      if (pending !== undefined) this.#options.onDrop(pending.children.length)
-      return
-    }
+    if (root === undefined) return
     this.#started.delete(request)
-    this.#remember(requestId, root)
+    this.#release(root)
     if (!root.sampled) return
     this.#options.emit({
       traceId: root.traceId,
@@ -151,34 +153,34 @@ export class Tracer {
       attributes: span.attributes,
       status: span.status,
     })
-    for (const child of pending?.children ?? []) this.#emitChild(root, child)
+  }
+
+  /** Forget a request without emitting anything (ignored paths, metrics-only mode). */
+  forget(request: Request): void {
+    const root = this.#started.get(request)
+    if (root === undefined) return
+    this.#started.delete(request)
+    this.#release(root)
   }
 
   /**
-   * A child of the request with this id. Without a request id the span is dropped unless
-   * `orRoot` is set, in which case it becomes the root of its own trace.
+   * A child of the running request with this id, emitted at once. Without a request id the span
+   * is discarded unless `orRoot` is set, in which case it becomes the root of its own trace.
    */
   child(requestId: string | undefined, span: SpanData, orRoot = false): void {
     if (requestId === undefined) {
       if (orRoot) this.root(span)
       return
     }
-    const done = this.#completed.get(requestId)
-    if (done !== undefined) {
-      if (done.sampled) this.#emitChild(done, span)
-      return
-    }
-    let pending = this.#pending.get(requestId)
-    if (pending === undefined) {
-      this.#makeRoom()
-      pending = { createdAt: this.#options.now(), children: [] }
-      this.#pending.set(requestId, pending)
-    }
-    if (pending.children.length >= this.#maxChildren) {
+    const active = this.#active.get(requestId)
+    // Inside a request that isn't traced (ignored path, finished, untracked): discarded, never
+    // turned into a trace of its own.
+    if (active === undefined) return
+    if (active.root === undefined) {
       this.#options.onDrop(1)
       return
     }
-    pending.children.push(span)
+    if (active.root.sampled) this.#emitChild(active.root, span)
   }
 
   /** A span that starts its own trace (a job or query outside any request). */
@@ -197,22 +199,12 @@ export class Tracer {
     })
   }
 
-  #remember(requestId: string, root: Root): void {
-    this.#completed.delete(requestId)
-    this.#completed.set(requestId, root)
-    if (this.#completed.size > this.#completedSize) {
-      const oldest = this.#completed.keys().next()
-      if (oldest.done !== true) this.#completed.delete(oldest.value)
-    }
-  }
-
-  /** Expire old pending requests, then evict the oldest if still full (counting its children). */
-  #makeRoom(): void {
-    const cutoff = this.#options.now() - this.#ttl
-    for (const [id, pending] of this.#pending) {
-      if (pending.createdAt >= cutoff && this.#pending.size < this.#maxPending) break
-      this.#pending.delete(id)
-      this.#options.onDrop(pending.children.length)
-    }
+  #release(root: Root): void {
+    if (root.requestId === undefined) return
+    const active = this.#active.get(root.requestId)
+    if (active === undefined) return
+    if (active.root !== undefined && active.root !== root) return
+    active.count -= 1
+    if (active.count <= 0) this.#active.delete(root.requestId)
   }
 }

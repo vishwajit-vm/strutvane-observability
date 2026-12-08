@@ -53,6 +53,8 @@ import { rateLimitedWarn } from './warn.ts'
 
 /** Name of the `http.onRequest` handler, for other packages' ordering hints. */
 export const REQUEST_HOOK_NAME = 'observability.metrics'
+/** Name of the `http.onRequest` handler that starts timing (ordered before `auth.identity`). */
+export const TIMING_HOOK_NAME = 'observability.timing'
 /** Name of the `http.onResponse` handler. */
 export const RESPONSE_HOOK_NAME = 'observability.requests'
 
@@ -67,6 +69,8 @@ export interface RuntimeDeps {
   readonly gate: () => MetricsGate | undefined
   /** The app's permission provider, resolved per request. */
   readonly permissions: () => PermissionProvider | undefined
+  /** Whether the app trusts proxies in front of it (`TRUST_PROXY` / `app.trustProxy` > 0). */
+  readonly trustedProxies?: boolean
   /** Whether the endpoint should be served (a token is set or a gate is bound). */
   readonly serveEndpoint: boolean
   /** For tests: the fetch used for export. */
@@ -171,9 +175,11 @@ export function startTelemetry(deps: RuntimeDeps): Telemetry {
         })
   const tracer = new Tracer({
     sampler: settings.sampler,
-    acceptTraceparent: settings.acceptTraceparent,
+    // Upstream trace context is client input: honoured only behind proxies the app trusts
+    // (TRUST_PROXY > 0), unless the config says otherwise.
+    acceptTraceparent: settings.acceptTraceparent ?? deps.trustedProxies === true,
     emit: (span: FinishedSpan) => batcher?.add(span),
-    onDrop: (count) => dropped.add(count, { signal: 'traces', reason: 'pending_full' }),
+    onDrop: (count) => dropped.add(count, { signal: 'traces', reason: 'untracked_child' }),
     now,
   })
   const tracing = batcher !== undefined
@@ -219,7 +225,7 @@ export function startTelemetry(deps: RuntimeDeps): Telemetry {
     : undefined
 
   // ---- HTTP -------------------------------------------------------------------------------
-  const headers = headerAllowList(settings.headers)
+  const headers = headerAllowList(settings.headers, redactor.sensitive)
   const ignored = (request: Request): boolean => {
     if (endpoint?.matches(request) === true) return true
     const path = new URL(request.url).pathname
@@ -227,31 +233,45 @@ export function startTelemetry(deps: RuntimeDeps): Telemetry {
       (prefix) => path === prefix || path.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`),
     )
   }
-  stops.push(
-    deps.hooks.on(
-      HTTP_HOOKS.request,
-      async (payload, control) => {
-        const p = payload as HttpRequestHookPayload
-        if (settings.record.requests)
+  if (settings.record.requests) {
+    // Timing starts in its own hook, ordered before `auth.identity`: a request that hook (or any
+    // later one) answers itself still gets its duration and its span.
+    stops.push(
+      deps.hooks.on(
+        HTTP_HOOKS.request,
+        (payload) => {
+          const p = payload as HttpRequestHookPayload
           guarded(() => {
-            if (!ignored(p.request)) tracer.startRequest(p.request)
+            if (!ignored(p.request)) tracer.startRequest(p.request, currentContext()?.requestId)
           })
-        if (endpoint === undefined || !endpoint.matches(p.request)) return undefined
-        const response = await endpoint.serve(p.request, {
-          actor: p.actor,
-          permissions: deps.permissions(),
-        })
-        // Hidden: don't answer and don't stop the chain, so the app's router gives its own 404.
-        if (response === undefined) return undefined
-        control.stop()
-        const answered: HttpRequestHookPayload = { ...p, response }
-        return answered
-      },
-      // failSoft: a failure here must never fail the app's request (and a failure before the
-      // endpoint answered means no answer: the app's 404, fail closed).
-      { name: REQUEST_HOOK_NAME, after: ['auth.identity'], failSoft: true },
-    ),
-  )
+          return undefined
+        },
+        { name: TIMING_HOOK_NAME, before: ['auth.identity'], failSoft: true },
+      ),
+    )
+  }
+  if (endpoint !== undefined)
+    stops.push(
+      deps.hooks.on(
+        HTTP_HOOKS.request,
+        async (payload, control) => {
+          const p = payload as HttpRequestHookPayload
+          if (!endpoint.matches(p.request)) return undefined
+          const response = await endpoint.serve(p.request, {
+            actor: p.actor,
+            permissions: deps.permissions(),
+          })
+          // Hidden: don't answer and don't stop the chain, so the app's router gives its own 404.
+          if (response === undefined) return undefined
+          control.stop()
+          const answered: HttpRequestHookPayload = { ...p, response }
+          return answered
+        },
+        // failSoft: a failure here must never fail the app's request (and a failure before the
+        // endpoint answered means no answer: the app's 404, fail closed).
+        { name: REQUEST_HOOK_NAME, after: ['auth.identity'], failSoft: true },
+      ),
+    )
   if (settings.record.requests) {
     stops.push(
       deps.hooks.on(
@@ -269,15 +289,10 @@ export function startTelemetry(deps: RuntimeDeps): Telemetry {
             }
             requestDuration.record((now() - started) / 1_000, httpMetricAttributes(facts, redactor))
             if (!tracing) {
-              tracer.endRequest(p.request, p.requestId, {
-                name: '',
-                kind: SPAN_KIND.server,
-                attributes: {},
-                status: 0,
-              })
+              tracer.forget(p.request)
               return
             }
-            tracer.endRequest(p.request, p.requestId, {
+            tracer.endRequest(p.request, {
               name: httpSpanName(normalised(facts.request.method), p.route),
               kind: SPAN_KIND.server,
               attributes: httpSpanAttributes(facts, redactor, headers),
@@ -362,9 +377,29 @@ export function startTelemetry(deps: RuntimeDeps): Telemetry {
     },
     async shutdown() {
       for (const stop of stops.splice(0)) stop()
-      await Promise.all([batcher?.stop(), pusher?.stop()])
+      // One deadline for the whole shutdown, whatever each export's own timeout is.
+      const deadline = Math.min(
+        SHUTDOWN_DEADLINE_MS,
+        Math.max(tracesTarget?.timeoutMs ?? 0, metricsTarget?.timeoutMs ?? 0, 1),
+      )
+      await withDeadline(Promise.all([batcher?.stop(), pusher?.stop()]), deadline)
+      batcher?.abandon()
     },
   }
+}
+
+/** Longest a shutdown waits for the last exports, in ms. */
+export const SHUTDOWN_DEADLINE_MS = 5_000
+
+/** Wait for `work`, but no longer than `ms` (the timer never keeps the process alive). */
+async function withDeadline(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined
+  const expired = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms)
+    timer.unref()
+  })
+  await Promise.race([work.then(() => undefined), expired])
+  clearTimeout(timer)
 }
 
 /** The method used in span names: the semantic-convention method or `HTTP` for others. */

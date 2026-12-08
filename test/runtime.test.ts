@@ -116,7 +116,9 @@ describe('jobs', () => {
   it('a job run inside a request joins the request trace', async () => {
     const { telemetry, q, sink, hooks } = start(ENV)
     const request = new Request('http://localhost/sync')
-    await hooks.run(HTTP_HOOKS.request, { request, actor: null, tenant: undefined })
+    await runWithContext({ requestId: 'req-sync' }, () =>
+      hooks.run(HTTP_HOOKS.request, { request, actor: null, tenant: undefined }),
+    )
     runWithContext({ requestId: 'req-sync' }, () =>
       q.emit({
         type: 'queue.job.processed',
