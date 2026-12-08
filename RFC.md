@@ -103,7 +103,7 @@ Deviation from the specification: the spec's default protocol is `http/protobuf`
 
 `GET {path}` (default `/_strutvane/metrics`), served by an `http.onRequest` handler (`observability.metrics`, after `auth.identity`):
 
-- **Closed** unless the app sets `OBSERVABILITY_METRICS_TOKEN` (≥ 32 characters) or binds a gate (`ObservabilityMetricsGateToken`); `permissionGate()` admits a signed-in platform actor (no tenant: metrics cross tenants) whom the `PermissionProvider` grants exactly `observability.metrics.view` (wildcard grants refused, as in the inspector).
+- **Closed** unless the app sets `OBSERVABILITY_METRICS_TOKEN` (≥ 32 characters) or binds a gate (`ObservabilityMetricsGateToken`); `permissionGate()` admits a signed-in platform actor (no tenant: metrics cross tenants) whom the `PermissionProvider` grants exactly `observability.view` (wildcard grants refused, as in the inspector).
 - The token is compared in constant time (SHA-256 of both sides, `timingSafeEqual`), from `Authorization: Bearer …` only (never a query parameter: URLs end up in logs).
 - **Denied, wrong token, or a failing gate:** the handler does not answer, so the app's own 404 does: a closed endpoint looks like a missing path.
 - Only `GET` and `HEAD`; other methods are `405 observability_method_not_allowed` for admitted callers. Answers carry `Cache-Control: no-store`.
