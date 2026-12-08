@@ -71,8 +71,9 @@ What we give up, on purpose: the `@opentelemetry/api` global tracer (an app's ow
 | `OTEL_SERVICE_NAME` | `service.name` | `config('app.name')` |
 | `OTEL_RESOURCE_ATTRIBUTES` | extra resource attributes (`k=v,…`, percent-decoded, redacted, at most 32) | none |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off`, `parentbased_traceidratio` | `parentbased_always_on` |
-| `OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, `OTEL_BSP_SCHEDULE_DELAY`, `OTEL_BSP_EXPORT_TIMEOUT` | span queue bound, batch size, flush interval, export timeout | 2,048 / 512 / 5,000 ms / 30,000 ms |
-| `OTEL_METRIC_EXPORT_INTERVAL`, `OTEL_METRIC_EXPORT_TIMEOUT` | metric push interval and timeout | 60,000 / 30,000 ms |
+| `OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, `OTEL_BSP_SCHEDULE_DELAY` | span queue bound, batch size, flush interval | 2,048 / 512 / 5,000 ms |
+| `OTEL_BSP_EXPORT_TIMEOUT`, `OTEL_METRIC_EXPORT_TIMEOUT` | export timeout when neither `OTEL_EXPORTER_OTLP_<SIGNAL>_TIMEOUT` nor `OTEL_EXPORTER_OTLP_TIMEOUT` is set | 10,000 ms |
+| `OTEL_METRIC_EXPORT_INTERVAL` | metric push interval | 60,000 ms |
 | `OBSERVABILITY_METRICS_TOKEN` | bearer token for the Prometheus endpoint (≥ 32 characters) | unset → endpoint closed |
 
 **Invalid values** (a non-number, a malformed URL, a URL with credentials in it, a token shorter than 32 characters) never fail the boot: the affected part stays off and boot logs one warning naming the variable, never its value. Telemetry must not take an app down. An invalid `config/observability.ts` (unknown key, wrong type) does fail the boot, naming the setting: that file is code the developer wrote.
@@ -82,7 +83,7 @@ Deviation from the specification: the spec's default protocol is `http/protobuf`
 ## 5. Redaction (always on)
 
 - **Span attributes** are built from a fixed list per span type; every string value passes the free-text redactor (`Bearer`/`Basic` credentials, credentials in URLs, sensitive `key=value` pairs, JWTs; the same patterns as the inspector and queue-dashboard, copied because the framework's `redactString` is not exported) and is cut to 1,024 characters (SQL to 2,000).
-- **Paths:** spans and metrics carry the matched **route template** (`/reset-password/:token`), never the concrete path or the query string. Unmatched requests carry no route (the span is named by the method only).
+- **Paths:** spans and metrics carry the matched **route template** (`/reset-password/{token}`), never the concrete path or the query string. Unmatched requests carry no route (the span is named by the method only).
 - **SQL:** the text is parameterised by the framework; every hand-written string literal is replaced by `?`, then the text is redacted and cut. **Bindings are never exported** (only their count).
 - **Headers:** none by default. The app may allow-list request headers (`headers: ['user-agent']`), exported as `http.request.header.<name>`; `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-csrf-token`, `x-xsrf-token` and `x-api-key` are refused even when listed.
 - **Bodies, actor ids, IP addresses, tenant ids:** never exported (personal data; a tenant id is also a high-cardinality label).

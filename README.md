@@ -1,15 +1,88 @@
 # strutvane-observability
 
-> **Status: planned, not built yet.** This repository reserves the name and will hold the package when it is built. Nothing here is usable today.
+> **Status: 0.1 in development** (branch `feat/observability-0.1`, not on npm yet). See `NEXT.md`.
 
-**Observability**: OpenTelemetry export and a metrics dashboard.
+**Observability** for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps: OpenTelemetry traces and metrics for HTTP requests, database queries and queue jobs, sent to any OpenTelemetry collector over OTLP/HTTP, plus a protected Prometheus metrics endpoint.
 
 | | |
 |---|---|
 | Package | `@strutvane/observability` (not published yet) |
-| Part of | [Strutvane](https://github.com/vishwajit-vm/strutvane), a TypeScript framework and package ecosystem for B2B apps, in the spirit of Laravel |
-| Roadmap | phase 3, planned for the 1.0 line ([delivery plan](https://github.com/vishwajit-vm/strutvane/blob/main/docs/21-delivery-plan.md)) |
-| Docs | https://vishwajit-vm.github.io/strutvane-docs/ |
+| Works with | `@strutvane/framework` ^0.4.0 (peer dependency) |
+| Runtime dependencies | none |
+| Design | [`RFC.md`](./RFC.md) |
 | License | MIT |
 
-When it is ready it installs itself into a Strutvane app with `node strut install:observability`.
+## Install
+
+```bash
+npm install @strutvane/observability
+node strut install:observability
+```
+
+The installer writes `config/observability.ts`, adds three **empty** keys to `.env` and `.env.example`, and registers the provider. Installing never starts exporting and never opens the metrics endpoint.
+
+## Send traces and metrics to a collector
+
+```dotenv
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+OTEL_SERVICE_NAME=shop
+# Vendor credentials, if your backend needs them (never logged):
+# OTEL_EXPORTER_OTLP_HEADERS=x-api-key=...
+```
+
+What you get:
+
+| Signal | Name | Labels |
+|---|---|---|
+| Server span per request | `GET /posts/{id}` (the route template) | method, route, status, scheme, request id |
+| Client span per SQL statement | `SELECT`, `INSERT`, … | system, operation, SQL text **without bindings or literals** |
+| Consumer span per processed job | `process send-invoice` | queue, job, attempt, error code |
+| `http.server.request.duration` (histogram, s) | | method, route, status |
+| `db.client.operation.duration` (histogram, s) | | system, operation |
+| `messaging.process.duration` (histogram, s) | | queue, job, outcome |
+| `strutvane.queue.jobs` (counter) | | queue, job, event |
+| `strutvane.observability.dropped` (counter) | | signal, reason |
+
+Upstream `traceparent` headers are continued. The standard `OTEL_*` variables work: `OTEL_SDK_DISABLED`, `OTEL_TRACES_SAMPLER(_ARG)`, `OTEL_TRACES_EXPORTER`/`OTEL_METRICS_EXPORTER=none`, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_BSP_*`, `OTEL_METRIC_EXPORT_INTERVAL`, per-signal endpoints, headers and timeouts. Only `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` is spoken (collectors accept it on port 4318); any other protocol keeps export off with a warning.
+
+## The Prometheus endpoint (closed by default)
+
+```dotenv
+OBSERVABILITY_METRICS_TOKEN=<at least 32 random characters>
+```
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: shop
+    metrics_path: /_strutvane/metrics
+    authorization: { credentials: <the same token> }
+    static_configs: [{ targets: ['shop.internal:3000'] }]
+```
+
+Or grant it to signed-in operators instead, in a provider's `register()`:
+
+```ts
+import { ObservabilityMetricsGateToken, permissionGate } from '@strutvane/observability/provider'
+
+app.container.value(ObservabilityMetricsGateToken, permissionGate()) // needs the exact observability.view grant
+```
+
+Without a token or a gate, `GET /_strutvane/metrics` answers exactly like a path the app doesn't have.
+
+## Safety rules
+
+- **Off until configured**, and nothing is loaded at boot when it is off (the runtime is imported lazily).
+- **Nothing secret leaves the process:** route templates only (no paths or query strings), SQL without bindings and with string literals replaced by `?`, no bodies, no actor ids, IPs or tenant ids, no credential headers even when allow-listed; every exported string goes through redaction.
+- **Never slows the app:** spans go into a bounded queue that drops (and counts) instead of blocking; one export in flight with a timeout; no retries; timers never keep the process alive.
+- **Never crashes the app:** a collector that is down produces one warning a minute through the app's logger; bad `OTEL_*` values switch that part off with a warning that names the variable, never its value.
+- **Bounded memory:** at most 1,000 label sets per metric (`maxSeries`), the rest fold into one overflow series.
+
+## Development
+
+```bash
+npm ci
+npm run ci   # Biome → tsc → Vitest + coverage → tsdown
+```
+
+Tests run without Docker: real SQLite through the framework's driver, and a local in-process HTTP collector stub.
