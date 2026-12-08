@@ -1,6 +1,6 @@
 {
   "name": "@strutvane/observability",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "OpenTelemetry for Strutvane apps: traces and metrics for HTTP requests, database queries and queue jobs, exported over OTLP/HTTP, plus a deny-by-default Prometheus metrics endpoint. Off until configured.",
   "keywords": [
     "strutvane",
