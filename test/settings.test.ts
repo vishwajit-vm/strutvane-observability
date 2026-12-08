@@ -95,7 +95,7 @@ describe('resolveSettings: environment', () => {
     const { settings, warnings } = resolveSettings(
       undefined,
       env({
-        OTEL_EXPORTER_OTLP_ENDPOINT: `https://u:${secret}@c.example.com`,
+        OTEL_EXPORTER_OTLP_ENDPOINT: `https://u:${secret}@c.example.com`, // trufflehog:ignore
         OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'ftp://c.example.com',
         OTEL_EXPORTER_OTLP_HEADERS: `broken${secret}`,
         OTEL_EXPORTER_OTLP_TIMEOUT: `${secret}`,
@@ -169,7 +169,7 @@ describe('resolveSettings: config file (strict)', () => {
     [{ record: { queries: 'yes' } }, /record.queries must be true or false/],
     [{ maxSeries: 0 }, /maxSeries/],
     [{ metricsPath: 'metrics' }, /metricsPath/],
-    [{ endpoint: 'https://u:p@c' }, /endpoint/],
+    [{ endpoint: 'https://u:p@c' }, /endpoint/], // trufflehog:ignore
     [{ enabled: 'yes' }, /enabled must be true or false/],
     [{ serviceName: 3 }, /serviceName must be a string/],
     [{ headers: 'user-agent' }, /headers must be a list of strings/],

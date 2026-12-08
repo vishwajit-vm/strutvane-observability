@@ -69,7 +69,7 @@ export async function postJson(
  * The collector's origin, for log messages (no path, query, or credentials).
  *
  * @example
- * originOf('https://user:pass@otel.example.com/v1/traces') // 'https://otel.example.com'
+ * originOf('https://user:pass@otel.example.com/v1/traces') // 'https://otel.example.com' // trufflehog:ignore
  */
 export function originOf(url: string): string {
   try {

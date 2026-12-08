@@ -64,9 +64,8 @@ describe('postJson', () => {
   })
 
   it('names collectors by origin only', () => {
-    expect(originOf('https://user:pass@otel.example.com/v1/traces?k=v')).toBe(
-      'https://otel.example.com',
-    )
+    const withCredentials = 'https://user:pass@otel.example.com/v1/traces?k=v' // trufflehog:ignore
+    expect(originOf(withCredentials)).toBe('https://otel.example.com')
     expect(originOf('not a url')).toBe('invalid-url')
   })
 })

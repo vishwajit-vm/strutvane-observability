@@ -11,7 +11,7 @@
  * - **Keys** that look sensitive (`password`, `token`, `apiKey`, …) have their value replaced
  *   by `[REDACTED]`, at any depth.
  * - **Strings** are scanned for secrets in free text: `Bearer`/`Basic` credentials, credentials
- *   in URLs (`scheme://user:pass@host`), sensitive `key=value` / `key: value` /
+ *   in URLs (`scheme://user:pass@host`), sensitive `key=value` / `key: value` / // trufflehog:ignore
  *   `"key":"value"` pairs, and JSON Web Tokens. Then they are cut to `maxString` characters.
  * - **Shape** is bounded: depth, items per array or object, and a total character budget.
  *

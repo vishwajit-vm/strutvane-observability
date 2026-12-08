@@ -122,7 +122,7 @@ describe('job attributes', () => {
 describe('redactor', () => {
   it('hides secrets in free text and sensitive keys', () => {
     const text = redactor.text(
-      'Bearer abc.def.ghi https://u:pw@h/x token=t1 eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig email: a@b.c',
+      'Bearer abc.def.ghi https://u:pw@h/x token=t1 eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig email: a@b.c', // trufflehog:ignore
     )
     for (const secret of ['abc.def.ghi', 'pw@', 't1', 'eyJzdWIiOiIxIn0', 'a@b.c'])
       expect(text).not.toContain(secret)

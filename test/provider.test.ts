@@ -87,7 +87,7 @@ describe('activation', () => {
   it('invalid env values warn by name, never by value, and keep that part off', async () => {
     const fixture = await obsApp({
       env: {
-        OTEL_EXPORTER_OTLP_ENDPOINT: 'https://user:s3cretpass@collector.example.com',
+        OTEL_EXPORTER_OTLP_ENDPOINT: 'https://user:s3cretpass@collector.example.com', // trufflehog:ignore
         OBSERVABILITY_METRICS_TOKEN: 'short-secret-value',
       },
     })
