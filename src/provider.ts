@@ -133,6 +133,10 @@ export class ObservabilityServiceProvider extends ServiceProvider {
           ? container.make(PermissionProviderToken)
           : undefined,
       serveEndpoint,
+      trustedProxies: trustsProxies(
+        repository.has('app.trustProxy') ? repository.get('app.trustProxy') : undefined,
+        app.env('TRUST_PROXY'),
+      ),
     })
     this.#telemetry = telemetry
     container.value(TelemetryToken, telemetry)
@@ -145,6 +149,28 @@ export class ObservabilityServiceProvider extends ServiceProvider {
 }
 
 export default ObservabilityServiceProvider
+
+/**
+ * Does the app trust proxies in front of it (`config('app.trustProxy')` or `TRUST_PROXY` a
+ * positive whole number)? Anything unclear counts as "no": upstream trace context is then
+ * ignored (fail closed).
+ *
+ * @example
+ * trustsProxies(1, undefined) // true
+ * trustsProxies(undefined, 'abc') // false
+ */
+export function trustsProxies(configured: unknown, env: string | undefined): boolean {
+  const positive = (value: unknown): boolean => {
+    const n =
+      typeof value === 'number'
+        ? value
+        : typeof value === 'string'
+          ? Number(value.trim())
+          : Number.NaN
+    return Number.isInteger(n) && n > 0
+  }
+  return positive(configured) || (configured === undefined && positive(env))
+}
 
 /** A binding whose factory throws (no database configured) counts as missing. */
 function optional<T>(make: () => T): T | undefined {

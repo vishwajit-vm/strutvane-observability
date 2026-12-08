@@ -7,7 +7,7 @@ import { bearerMatches, MIN_TOKEN_LENGTH, permissionGate } from '../src/access.t
 import { createMetricsEndpoint } from '../src/endpoint.ts'
 import { ACTORS, permissionsFor } from './helpers/app.ts'
 
-const TOKEN = 'a1'.repeat(20)
+const TOKEN = '0123456789abcdef'.repeat(3)
 
 describe('bearerMatches', () => {
   it('matches only the exact token in a Bearer header', () => {

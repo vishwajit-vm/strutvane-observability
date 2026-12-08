@@ -51,6 +51,16 @@ export const REFUSED_HEADERS: readonly string[] = Object.freeze([
   'x-csrf-token',
   'x-xsrf-token',
   'x-api-key',
+  'x-auth-token',
+  'x-amz-security-token',
+  'cf-access-jwt-assertion',
+  'x-goog-iap-jwt-assertion',
+  // Client addresses are personal data.
+  'x-forwarded-for',
+  'x-real-ip',
+  'cf-connecting-ip',
+  'forwarded',
+  'true-client-ip',
 ])
 
 /** SQL operation keywords used as the `db.operation.name` label; any other is `OTHER`. */
@@ -103,14 +113,18 @@ export function normaliseMethod(method: string): string {
 }
 
 /**
- * The header allow-list in effect: the app's names, lowercased, minus the refused ones.
+ * The header allow-list in effect: the app's names, lowercased, minus the refused ones and any
+ * name the key matcher calls sensitive (`x-session-token`, `x-secret`, …).
  *
  * @example
- * headerAllowList(['User-Agent', 'Authorization']) // ['user-agent']
+ * headerAllowList(['User-Agent', 'Authorization'], redactor.sensitive) // ['user-agent']
  */
-export function headerAllowList(names: readonly string[]): readonly string[] {
+export function headerAllowList(
+  names: readonly string[],
+  sensitive: (name: string) => boolean = () => false,
+): readonly string[] {
   return [...new Set(names.map((name) => name.trim().toLowerCase()))].filter(
-    (name) => name !== '' && !REFUSED_HEADERS.includes(name),
+    (name) => name !== '' && !REFUSED_HEADERS.includes(name) && !sensitive(name),
   )
 }
 
@@ -182,18 +196,39 @@ function schemeOf(url: string): string {
   }
 }
 
+/** PostgreSQL dollar-quoted strings: `$$…$$` and `$tag$…$tag$` (never `$1` placeholders). */
+const DOLLAR_QUOTED = /\$([A-Za-z_][A-Za-z0-9_]*)?\$[\s\S]*?(?:\$\1\$|$)/g
+/** A single-quoted string where backslash escapes a character (MySQL/MariaDB, `E'…'`). */
+const SINGLE_BACKSLASH = /'(?:[^'\\]|\\[\s\S]|'')*(?:'|$)/g
+const DOUBLE_BACKSLASH = /"(?:[^"\\]|\\[\s\S]|"")*(?:"|$)/g
+const E_STRING = /(?<![A-Za-z0-9_])[Ee]'(?:[^'\\]|\\[\s\S]|'')*(?:'|$)/g
+const SINGLE_STANDARD = /(?<![A-Za-z0-9_])[Nn]?'(?:[^']|'')*(?:'|$)/g
+/** Numbers not part of an identifier or a `$1` / `?1` placeholder. */
+const NUMBER =
+  /(?<![A-Za-z0-9_$.?])(?:0[xX][0-9A-Fa-f]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)(?![A-Za-z0-9_])/g
+
 /**
- * Replace every quoted string literal (`'…'` with `''` escapes; `E'…'` and `N'…'` prefixes
- * included) by `?`. Literals are data written into SQL by hand (`PASSWORD '…'`), and no key name
- * marks them. An unterminated literal hides the rest of the text.
+ * Replace every literal value written into SQL by hand with `?`. Literals are data
+ * (`PASSWORD '…'`, `WHERE id = 42`), and no key name marks them. Handled forms:
+ *
+ * - PostgreSQL dollar-quoted strings (`$$…$$`, `$tag$…$tag$`);
+ * - single-quoted strings with `''` escapes and `E'…'` / `N'…'` prefixes, with backslash escapes
+ *   where the dialect has them (`E'…'` strings; every string on MySQL/MariaDB);
+ * - MySQL/MariaDB double-quoted strings (elsewhere `"…"` is a quoted identifier and is kept);
+ * - numbers (integers, decimals, exponents, `0x…` hex), but not `$1` placeholders or digits that
+ *   are part of an identifier.
+ *
+ * An unterminated string hides the rest of the text.
  *
  * @example
- * stripLiterals("SELECT * FROM t WHERE a = 'x''y'") // 'SELECT * FROM t WHERE a = ?'
+ * stripLiterals("SELECT * FROM t WHERE a = 'x''y' AND b > 10") // 'SELECT * FROM t WHERE a = ? AND b > ?'
  */
-export function stripLiterals(sqlText: string): string {
-  return sqlText
-    .replace(/(?<![A-Za-z0-9_])[EeNn]?'(?:[^']|'')*(?:'|$)/g, '?')
-    .replace(/'(?:[^']|'')*(?:'|$)/g, '?')
+export function stripLiterals(sqlText: string, dialect = 'postgres'): string {
+  let out = sqlText.replace(DOLLAR_QUOTED, '?')
+  if (dialect === 'mysql' || dialect === 'mariadb')
+    out = out.replace(SINGLE_BACKSLASH, '?').replace(DOUBLE_BACKSLASH, '?')
+  else out = out.replace(E_STRING, '?').replace(SINGLE_STANDARD, '?')
+  return out.replace(NUMBER, '?')
 }
 
 /**
@@ -233,7 +268,10 @@ export function dbSpanAttributes(
 ): Attributes {
   return {
     ...dbMetricAttributes(event, dialect),
-    'db.query.text': redactor.text(stripLiterals(event.sql).replace(/\s+/g, ' ').trim(), MAX_SQL),
+    'db.query.text': redactor.text(
+      stripLiterals(event.sql, dialect).replace(/\s+/g, ' ').trim(),
+      MAX_SQL,
+    ),
     'strutvane.db.bindings': event.params.length,
   }
 }

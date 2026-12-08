@@ -32,7 +32,7 @@ describe('resolveSettings: environment', () => {
     const { settings, warnings } = resolveSettings(
       undefined,
       env({
-        OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector:4318/',
+        OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector:4318/',
         OTEL_EXPORTER_OTLP_HEADERS: 'x-api-key=abc%3D%3D,x-team=ops',
         OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://metrics.example.com/ingest',
         OTEL_EXPORTER_OTLP_METRICS_HEADERS: 'x-team=metrics',
@@ -49,7 +49,7 @@ describe('resolveSettings: environment', () => {
     )
     expect(warnings).toEqual([])
     expect(settings.traces).toEqual({
-      url: 'http://collector:4318/v1/traces',
+      url: 'https://collector:4318/v1/traces',
       headers: { 'x-api-key': 'abc==', 'x-team': 'ops' },
       timeoutMs: 2500,
     })
@@ -152,7 +152,7 @@ describe('resolveSettings: environment', () => {
   })
 
   it('accepts a long enough token', () => {
-    const token = 't'.repeat(32)
+    const token = 'abcdefghijklmnop'.repeat(2)
     expect(
       resolveSettings(undefined, env({ OBSERVABILITY_METRICS_TOKEN: ` ${token} ` }), 'a').settings
         .metricsToken,

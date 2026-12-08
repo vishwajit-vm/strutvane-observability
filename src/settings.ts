@@ -67,7 +67,11 @@ export interface ObservabilitySettings {
   readonly redact: readonly string[]
   /** Request path prefixes never traced or measured. */
   readonly ignorePaths: readonly string[]
-  readonly acceptTraceparent: boolean
+  /**
+   * Continue upstream `traceparent`: `true` / `false` from the config file, or `undefined` (the
+   * default): only when the app trusts proxies in front of it.
+   */
+  readonly acceptTraceparent: boolean | undefined
   /** Trace queries that run outside any request (workers, commands) as their own traces. */
   readonly traceQueriesOutsideRequests: boolean
   /** Most label sets per instrument. */
@@ -200,6 +204,39 @@ function checkUrl(value: string): string | undefined {
   if (url.username !== '' || url.password !== '')
     return 'must not contain credentials (use OTEL_EXPORTER_OTLP_HEADERS)'
   return undefined
+}
+
+/** Fewest different characters a metrics token must contain. */
+export const MIN_TOKEN_DISTINCT = 10
+
+/**
+ * Is this metrics token strong enough? At least {@link MIN_TOKEN_LENGTH} characters, no
+ * whitespace, and at least {@link MIN_TOKEN_DISTINCT} different characters: a long but repetitive
+ * value (`aaaa…`, `abcabc…`) is refused. A random value (`openssl rand -hex 32`) always passes.
+ *
+ * @example
+ * strongToken('a'.repeat(40)) // false
+ */
+export function strongToken(token: string): boolean {
+  return (
+    token.length >= MIN_TOKEN_LENGTH &&
+    !/\s/.test(token) &&
+    new Set(token).size >= MIN_TOKEN_DISTINCT
+  )
+}
+
+/**
+ * May collector headers (credentials) be sent to this URL? Over https always; over plain http
+ * only to this machine (`localhost`, `127.x.y.z`, `[::1]`), e.g. a local collector agent.
+ *
+ * @example
+ * safeForHeaders('http://collector.internal:4318/v1/traces') // false
+ */
+export function safeForHeaders(url: string): boolean {
+  const parsed = new URL(url)
+  if (parsed.protocol === 'https:') return true
+  const host = parsed.hostname.toLowerCase()
+  return host === 'localhost' || host === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
 }
 
 /** Append `/v1/<signal>` to a base endpoint (the OTLP rule for the non-signal variable). */
@@ -336,11 +373,19 @@ export function resolveSettings(raw: unknown, env: EnvLookup, appName: string): 
       positiveInt('OTEL_EXPORTER_OTLP_TIMEOUT', 120_000) ??
       fallbackTimeout ??
       10_000
-    return {
-      url,
-      headers: { ...generalHeaders, ...headersFrom(`OTEL_EXPORTER_OTLP_${upper}_HEADERS`) },
-      timeoutMs,
+    let headers: Record<string, string> = {
+      ...generalHeaders,
+      ...headersFrom(`OTEL_EXPORTER_OTLP_${upper}_HEADERS`),
     }
+    // Collector headers usually carry credentials: never over plain http beyond this machine.
+    if (Object.keys(headers).length > 0 && !safeForHeaders(url)) {
+      warn(
+        `OTEL_EXPORTER_OTLP_${upper}_HEADERS`,
+        'are not sent to a non-loopback collector over plain http; use an https endpoint',
+      )
+      headers = {}
+    }
+    return { url, headers, timeoutMs }
   }
 
   const traces = target('traces', positiveInt('OTEL_BSP_EXPORT_TIMEOUT', 120_000))
@@ -404,13 +449,10 @@ export function resolveSettings(raw: unknown, env: EnvLookup, appName: string): 
   }
 
   let metricsToken = read('OBSERVABILITY_METRICS_TOKEN')
-  if (
-    metricsToken !== undefined &&
-    (metricsToken.length < MIN_TOKEN_LENGTH || /\s/.test(metricsToken))
-  ) {
+  if (metricsToken !== undefined && !strongToken(metricsToken)) {
     warn(
       'OBSERVABILITY_METRICS_TOKEN',
-      `must be at least ${MIN_TOKEN_LENGTH} characters without spaces; the metrics endpoint stays closed to tokens`,
+      `must be at least ${MIN_TOKEN_LENGTH} characters, without spaces, with at least ${MIN_TOKEN_DISTINCT} different characters (e.g. openssl rand -hex 32); the metrics endpoint stays closed to tokens`,
     )
     metricsToken = undefined
   }
@@ -441,7 +483,10 @@ export function resolveSettings(raw: unknown, env: EnvLookup, appName: string): 
       headers: strings(config, 'headers', []),
       redact,
       ignorePaths: strings(config, 'ignorePaths', []),
-      acceptTraceparent: bool(config, 'acceptTraceparent', true),
+      acceptTraceparent:
+        config['acceptTraceparent'] === undefined
+          ? undefined
+          : bool(config, 'acceptTraceparent', false),
       traceQueriesOutsideRequests: bool(config, 'traceQueriesOutsideRequests', false),
       maxSeries: typeof config['maxSeries'] === 'number' ? config['maxSeries'] : 1_000,
     },
