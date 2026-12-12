@@ -1,5 +1,6 @@
 /**
- * The file `node strut install:observability` writes into an app: `config/observability.ts`.
+ * The file the installer (`node strut add observability`) writes into an app:
+ * `config/observability.ts`.
  * The app owns it afterwards (the Laravel way).
  *
  * The collector endpoint, its headers and the metrics token are **not** in this file: they are
@@ -42,8 +43,9 @@ export default defineConfig(() => ({
   headers: [],
   /** More keys to hide. Secrets (password, token, …) are always hidden. */
   redact: ['email', 'phone'],
-  /** Continue traces from an upstream traceparent header. */
-  acceptTraceparent: true,
+  // acceptTraceparent: not set, so upstream traceparent headers are continued only when the app
+  // trusts the proxies in front of it (TRUST_PROXY / config('app.trustProxy')). Set it to decide
+  // yourself, e.g. false to always start a new trace.
   /** Trace queries that run outside requests (workers, commands) as their own traces. */
   traceQueriesOutsideRequests: false,
   /** Most label sets per metric; more fold into one overflow series. */

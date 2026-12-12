@@ -2,7 +2,7 @@
  * `@strutvane/observability`: OpenTelemetry traces and metrics for Strutvane apps, exported over
  * OTLP/HTTP (JSON), plus a deny-by-default Prometheus metrics endpoint.
  *
- * Most apps only install it (`node strut install:observability`) and set
+ * Most apps only install it (`node strut add observability`) and set
  * `OTEL_EXPORTER_OTLP_ENDPOINT`; the provider lives at `@strutvane/observability/provider`. This
  * entry exports the building blocks for tests, scripts and other tools: the settings resolver,
  * the `traceparent` parser, the metric instruments and the Prometheus and OTLP encoders. None of

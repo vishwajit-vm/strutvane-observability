@@ -12,7 +12,7 @@ OpenTelemetry for Strutvane apps: traces (request, query, job spans) and metrics
 
 ## Status
 
-- 0.1 in development on `feat/observability-0.1` (version `0.0.0` + a minor changeset → `0.1.0`). Not on npm. See `NEXT.md` and `RELEASE-READINESS.md`.
+- 0.1.0 is on npm. 0.1.1 (installer config and README fixes from the 2026-12-12 acceptance run) is on `fix/0.1.1`. See `NEXT.md` and `RELEASE-READINESS.md`.
 - Not yet a target in strutvane-tooling's `manifest.json`: the synced files were copied verbatim from the inspector scaffold (tooling `origin/main`).
 
 ## Code map
@@ -30,7 +30,7 @@ OpenTelemetry for Strutvane apps: traces (request, query, job spans) and metrics
 | `src/access.ts`, `src/endpoint.ts` | Bearer token (constant time), `permissionGate()`, the hidden-by-default endpoint |
 | `src/traceparent.ts`, `src/sampler.ts` | W3C trace context, `OTEL_TRACES_SAMPLER` |
 | `src/redact.ts` | Redactor copied from inspector/queue-dashboard (framework `redactString` not exported) |
-| `src/installer.ts`, `src/install/*` | `node strut install:observability` |
+| `src/installer.ts`, `src/install/*` | `node strut add observability` (`install:observability` from framework 0.5) |
 
 ## Commands
 

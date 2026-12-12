@@ -1,12 +1,12 @@
 # strutvane-observability
 
-> **Status: 0.1 in development** (branch `feat/observability-0.1`, not on npm yet). See `NEXT.md`.
+> **Status: 0.1** (on npm as `@strutvane/observability`). See `CHANGELOG.md`.
 
 **Observability** for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps: OpenTelemetry traces and metrics for HTTP requests, database queries and queue jobs, sent to any OpenTelemetry collector over OTLP/HTTP, plus a protected Prometheus metrics endpoint.
 
 | | |
 |---|---|
-| Package | `@strutvane/observability` (not published yet) |
+| Package | [`@strutvane/observability`](https://www.npmjs.com/package/@strutvane/observability) |
 | Works with | `@strutvane/framework` ^0.4.0 (peer dependency) |
 | Runtime dependencies | none |
 | Design | [`RFC.md`](./RFC.md) |
@@ -15,9 +15,10 @@
 ## Install
 
 ```bash
-npm install @strutvane/observability
-node strut install:observability
+node strut add observability
 ```
+
+`node strut add` installs the npm package and runs its installer in one step. (With framework 0.5 or later, `npm install @strutvane/observability` followed by `node strut install:observability` does the same; framework 0.4 has only `node strut add`.) `node strut remove observability` undoes the provider, config and `.env` edits and uninstalls the package; it keeps `config/observability.ts`, which is yours.
 
 The installer writes `config/observability.ts`, adds three **empty** keys to `.env` and `.env.example`, and registers the provider. Installing never starts exporting and never opens the metrics endpoint.
 
