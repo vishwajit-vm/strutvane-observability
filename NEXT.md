@@ -1,5 +1,14 @@
 # NEXT: `feat/observability-0.1` (@strutvane/observability 0.1)
 
+## `fix/0.1.1` (2026-12-12, agent for the account A coordinator): 0.1.1 patch, not merged
+
+From the acceptance run of 2026-12-12 (`packages/_work/_acceptance/ACCEPTANCE-2026-12-12.md`, J-04, J-05, J-07):
+- The installer's `config/observability.ts` no longer sets the trace-context option; a comment explains the default. Tests: `test/installer.test.ts` (the evaluated stub never sets it) and `test/provider.test.ts` (an app booted with the generated config, through the provider and a local collector, follows the documented default). Both fail on `main` 79a78b4.
+- README/CLAUDE.md/TSDoc: `node strut add observability` (`install:observability` only from framework 0.5); the "not on npm" wording is gone.
+- Patch changeset `.changeset/observability-default-trace-context.md`. Not versioned (the coordinator runs `changeset version` and merges).
+- Gate *(agent-reported)*: 131 tests passed, coverage 96.41 / 93.33 / 97.43 / 98.04 (stmts / branches / funcs / lines), build OK, in each of 3 consecutive `npm run ci` runs (exit 0).
+- Next: coordinator re-runs the gate, versions 0.1.1, merges the PR.
+
 Last updated 2026-12-09 ~02:00 IST by an agent (account A coordinator's sub-agent). Pushed to `origin/feat/observability-0.1` by the agent. No PR.
 
 ## Review round 1 (2026-12-09): hardening after the coordinator's review

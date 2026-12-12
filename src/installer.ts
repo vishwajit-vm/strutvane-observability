@@ -1,6 +1,6 @@
 /**
- * `@strutvane/observability/installer`: what `node strut install:observability` (and
- * `node strut add observability`) does to an app. Declared in package.json `strutvane.installer`.
+ * `@strutvane/observability/installer`: what `node strut add observability` (and, from
+ * framework 0.5, `node strut install:observability`) does to an app. Declared in package.json `strutvane.installer`.
  *
  * Install:
  * 1. writes `config/observability.ts` (never overwriting yours);

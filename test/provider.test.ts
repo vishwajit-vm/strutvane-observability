@@ -18,6 +18,7 @@ import {
   type TestRouter,
 } from './helpers/app.ts'
 import { attributesOf, type Collector, spansOf, startCollector } from './helpers/collector.ts'
+import { generatedSettings } from './helpers/generated-config.ts'
 
 const TOKEN = randomBytes(32).toString('hex') // generated per run, never a real secret
 const METRICS = '/_strutvane/metrics'
@@ -196,6 +197,24 @@ describe('traces and metrics over OTLP/HTTP', () => {
     const metrics = JSON.stringify(off.otel.on('/v1/metrics').map((r) => r.body))
     expect(metrics).toContain('http.server.request.duration')
     expect(metrics).toContain('db.client.operation.duration')
+  })
+
+  it('with the installed config file: a client traceparent starts a new trace unless TRUST_PROXY is set', async () => {
+    const upstream = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'
+    const direct = await tracedApp({}, generatedSettings())
+    await direct.fixture.call('/posts/1', { headers: { traceparent: upstream } })
+    await direct.fixture.telemetry().flush()
+    const own = spansOf(direct.otel.on('/v1/traces')).find((s) => s['kind'] === 2)
+    expect(own).toBeDefined()
+    expect(own?.['traceId']).not.toBe('0af7651916cd43dd8448eb211c80319c')
+    expect(own).not.toHaveProperty('parentSpanId')
+
+    const proxied = await tracedApp({ TRUST_PROXY: '1' }, generatedSettings())
+    await proxied.fixture.call('/posts/1', { headers: { traceparent: upstream } })
+    await proxied.fixture.telemetry().flush()
+    const continued = spansOf(proxied.otel.on('/v1/traces')).find((s) => s['kind'] === 2)
+    expect(continued?.['traceId']).toBe('0af7651916cd43dd8448eb211c80319c')
+    expect(continued?.['parentSpanId']).toBe('b7ad6b7169203331')
   })
 
   it('pushes cumulative metrics in OTLP JSON', async () => {

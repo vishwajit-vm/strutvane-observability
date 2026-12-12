@@ -17,6 +17,7 @@ import {
 import { CONFIG_PATH, CONFIG_SOURCE } from '../src/install/stubs.ts'
 import installerDefault, { installer } from '../src/installer.ts'
 import { tempDir } from './helpers/app.ts'
+import { generatedSettings } from './helpers/generated-config.ts'
 
 const PROVIDERS = `// The service providers that run at boot.
 import type { AnyProvider } from '@strutvane/framework'
@@ -77,6 +78,17 @@ describe('installer', () => {
       'permissionGate()',
     )
     expect(installerDefault).toBe(installer)
+  })
+
+  it('the generated config keeps the default trace-context setting (never sets it)', () => {
+    const settings = generatedSettings()
+    expect(settings).not.toHaveProperty('acceptTraceparent')
+    // No live (uncommented) line may set it either, whatever the value.
+    const live = CONFIG_SOURCE.split('\n').filter((line) => !line.trimStart().startsWith('//'))
+    expect(live.join('\n')).not.toMatch(/acceptTraceparent\s*:/)
+    // The rest of the file still evaluates to the documented defaults.
+    expect(settings['enabled']).toBe(true)
+    expect(settings['metricsPath']).toBe('/_strutvane/metrics')
   })
 
   it('is idempotent (a second run changes nothing) and keeps an existing config', async () => {
