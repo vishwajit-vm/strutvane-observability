@@ -8,11 +8,11 @@ Project memory for Claude Code in this repository. Keep it short, accurate and c
 
 ## What this repo is
 
-OpenTelemetry for Strutvane apps: traces (request, query, job spans) and metrics (request/query/job durations, job events) exported over **our own OTLP/HTTP JSON exporter** (no OpenTelemetry SDK dependency; why: `RFC.md` §3), plus a deny-by-default Prometheus endpoint. An **add-on**: depends only on `@strutvane/framework` (peer + dev, `^0.4.0`) through its public subpaths (`/`, `/core`, `/contracts`, `/database`, `/queue`, `/devkit`), never on another add-on. Zero runtime dependencies. Design: `RFC.md` (to be ported to the hub).
+OpenTelemetry for Strutvane apps: traces (request, query, job spans) and metrics (request/query/job durations, job events) exported over **our own OTLP/HTTP JSON exporter** (no OpenTelemetry SDK dependency; why: `RFC.md` §3), plus a deny-by-default Prometheus endpoint. An **add-on**: depends only on `@strutvane/framework` (peer `^0.4.0 || ^0.5.0`, dev 0.5.0) through its public subpaths (`/`, `/core`, `/contracts`, `/database`, `/queue`, `/devkit`), never on another add-on. Zero runtime dependencies. Design: `RFC.md` (to be ported to the hub).
 
 ## Status
 
-- 0.1.0 is on npm. 0.1.1 (installer config and README fixes from the 2026-12-12 acceptance run) is on `fix/0.1.1`. See `NEXT.md` and `RELEASE-READINESS.md`.
+- 0.1.0 and 0.1.1 are on npm. 0.1.2 (accepts framework 0.5 as well; tests run against 0.5.0) is on `chore/framework-0.5`. See `NEXT.md` and `RELEASE-READINESS.md`.
 - Not yet a target in strutvane-tooling's `manifest.json`: the synced files were copied verbatim from the inspector scaffold (tooling `origin/main`).
 
 ## Code map

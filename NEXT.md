@@ -1,5 +1,14 @@
 # NEXT: `feat/observability-0.1` (@strutvane/observability 0.1)
 
+## `chore/framework-0.5` (2026-12-13, agent for the account A coordinator): 0.1.2, PR open, not merged
+
+Goal: accept `@strutvane/framework` 0.5.0 (live on npm), whose CLI refuses add-ons whose `strutvane.compat` doesn't accept 0.5.
+- Peer and `strutvane.compat` and `strutvane.framework`: `^0.4.0` → `^0.4.0 || ^0.5.0`; dev `@strutvane/framework` `0.5.0` (lockfile from the registry, no `file:`/`link:`).
+- Checked against framework 0.5.0's CHANGELOG (CSRF Origin check on unsafe requests with the session cookie, `install:<name>`, query cancel keys, screen registry): no code change needed. README "Works with" row and CLAUDE.md status updated (the README already described `install:observability` for framework 0.5).
+- Patch changeset, `changeset version` → 0.1.2 (from 0.1.1); lockfile root version bumped.
+- Gate (Windows, Node 24.21.0, npm 11.19.0, *agent-reported*): `npm run ci` 3× in a row against 0.5.0 (before versioning): 12 files, 131 tests passed each; once more after `changeset version`: 131 passed, coverage 96.41 / 93.33 / 97.43 / 98.04 (stmts / branches / funcs / lines), build OK. `npm audit --omit=dev --audit-level=high`: 0. Logs: `packages/_work/_gate-logs/obs-05-*`.
+- Next: the coordinator re-runs the gate, merges the PR (the release workflow then stages 0.1.2), the lead approves on npm, then GitHub Release v0.1.2.
+
 ## `fix/0.1.1` (2026-12-12, agent for the account A coordinator): 0.1.1 patch, not merged
 
 From the acceptance run of 2026-12-12 (`packages/_work/_acceptance/ACCEPTANCE-2026-12-12.md`, J-04, J-05, J-07):
