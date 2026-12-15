@@ -7,6 +7,7 @@ export default mergeConfig(
   sharedConfig,
   defineConfig({
     test: {
+      globalSetup: ['test/support/run-hygiene.ts'],
       testTimeout: 30_000,
       hookTimeout: 60_000,
     },
