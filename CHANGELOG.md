@@ -1,5 +1,11 @@
 # @strutvane/observability
 
+## 0.1.3
+
+### Patch Changes
+
+- `telemetry.sdk.version` and the instrumentation scope version now report the installed version: `PACKAGE_VERSION` is read from package.json instead of a hand-written copy, which had stayed at 0.1.0 through 0.1.2.
+
 ## 0.1.2
 
 ### Patch Changes
