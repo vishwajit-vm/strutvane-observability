@@ -2,15 +2,27 @@
  * Settings: strict config file, lenient environment (warn by name, never by value), the OTEL_*
  * variables honoured, and the list parser (fuzzed).
  */
+
+import { readFileSync } from 'node:fs'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { isObservabilityError } from '../src/errors.ts'
-import { parseKeyValueList, resolveSettings } from '../src/settings.ts'
+import { PACKAGE_VERSION, parseKeyValueList, resolveSettings } from '../src/settings.ts'
 
 const env =
   (values: Record<string, string>) =>
   (name: string): string | undefined =>
     values[name]
+
+describe('PACKAGE_VERSION', () => {
+  it('is the version in package.json (telemetry.sdk.version and the scope report it)', () => {
+    const manifest: unknown = JSON.parse(
+      readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    )
+    expect(PACKAGE_VERSION).toBe(Reflect.get(manifest as object, 'version'))
+    expect(PACKAGE_VERSION).toMatch(/^\d+\.\d+\.\d+/)
+  })
+})
 
 describe('resolveSettings: defaults', () => {
   it('exports nothing and closes the endpoint when nothing is set', () => {

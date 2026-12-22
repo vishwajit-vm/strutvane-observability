@@ -14,6 +14,7 @@
  * @module
  */
 import { REDACTED } from '@strutvane/framework/core'
+import manifest from '../package.json' with { type: 'json' }
 import { MIN_TOKEN_LENGTH } from './access.ts'
 import { ObservabilityError } from './errors.ts'
 import type { ExportTarget } from './exporter.ts'
@@ -24,8 +25,15 @@ import { SAMPLER_KINDS, type SamplerKind, type SamplerSettings } from './sampler
 /** The config key (`config/observability.ts`). */
 export const CONFIG_KEY = 'observability'
 
-/** The package version reported as `telemetry.sdk.version` and the instrumentation scope. */
-export const PACKAGE_VERSION = '0.1.0'
+/**
+ * The package version reported as `telemetry.sdk.version` and the instrumentation scope. Read
+ * from package.json, so `changeset version` is the only place it changes (a hand-written copy
+ * stayed at 0.1.0 through 0.1.2).
+ *
+ * @example
+ * PACKAGE_VERSION // '0.1.3'
+ */
+export const PACKAGE_VERSION: string = manifest.version
 
 /** The instrumentation scope name. */
 export const SCOPE_NAME = '@strutvane/observability'
