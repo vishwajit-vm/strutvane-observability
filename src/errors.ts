@@ -15,8 +15,7 @@
  * const code: ObservabilityErrorCode = 'observability_invalid_config'
  */
 export type ObservabilityErrorCode =
-  | 'observability_invalid_config'
-  | 'observability_method_not_allowed'
+  'observability_invalid_config' | 'observability_method_not_allowed'
 
 /** One catalog entry: the HTTP status, the title and how to fix it. */
 export interface ObservabilityProblem {
