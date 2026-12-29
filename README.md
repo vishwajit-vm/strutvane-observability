@@ -1,5 +1,9 @@
 # strutvane-observability
 
+[![npm](https://img.shields.io/npm/v/@strutvane/observability)](https://www.npmjs.com/package/@strutvane/observability)
+
+**npm:** [`@strutvane/observability`](https://www.npmjs.com/package/@strutvane/observability) · **Changelog:** [CHANGELOG.md](CHANGELOG.md) · **Docs:** [strutvane-docs.vercel.app](https://strutvane-docs.vercel.app/)
+
 > **Status: 0.1** (on npm as `@strutvane/observability`). See `CHANGELOG.md`.
 
 **Observability** for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps: OpenTelemetry traces and metrics for HTTP requests, database queries and queue jobs, sent to any OpenTelemetry collector over OTLP/HTTP, plus a protected Prometheus metrics endpoint.
