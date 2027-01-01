@@ -11,7 +11,7 @@
 | | |
 |---|---|
 | Package | [`@strutvane/observability`](https://www.npmjs.com/package/@strutvane/observability) |
-| Works with | `@strutvane/framework` ^0.4.0 || ^0.5.0 || ^0.6.0 (peer dependency) |
+| Works with | `@strutvane/framework` ^0.4.0 || ^0.5.0 || ^0.6.0 || ^0.7.0 (peer dependency) |
 | Runtime dependencies | none |
 | Design | [`RFC.md`](./RFC.md) |
 | License | MIT © Vishwajit Mall |
