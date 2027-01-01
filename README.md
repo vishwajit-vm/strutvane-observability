@@ -14,7 +14,7 @@
 | Works with | `@strutvane/framework` ^0.4.0 || ^0.5.0 || ^0.6.0 (peer dependency) |
 | Runtime dependencies | none |
 | Design | [`RFC.md`](./RFC.md) |
-| License | MIT |
+| License | MIT © Vishwajit Mall |
 
 ## Install
 
@@ -91,3 +91,9 @@ npm run ci   # Biome → tsc → Vitest + coverage → tsdown
 ```
 
 Tests run without Docker: real SQLite through the framework's driver, and a local in-process HTTP collector stub.
+
+## Author
+
+Strutvane is created and maintained by **Vishwajit Mall** — [@vishwajitvm](https://github.com/vishwajitvm) · vishwajitmall50@gmail.com
+
+Trademarks: see [TRADEMARKS.md](TRADEMARKS.md).
