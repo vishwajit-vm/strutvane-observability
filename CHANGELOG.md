@@ -1,5 +1,14 @@
 # @strutvane/observability
 
+## 0.1.5
+
+### Patch Changes
+
+- 614bb1d: Accepts @strutvane/framework 0.7: the peer range and `strutvane.compat` become `^0.4.0 || ^0.5.0 || ^0.6.0 || ^0.7.0`, so the package installs next to framework 0.7.0 and the 0.7 CLI loads it. The lower bound is unchanged.
+- 148805d: `permissionGate()` admits a platform admin whose role holds `*` once `observability` is in `wildcardExclude` and `observability.view` is granted by name (observability#29). Before, its random-resource probe matched the `*` and the gate refused every such admin, whatever was granted by name, so `GET /_strutvane/metrics` answered 404 for them.
+  
+  The gate now follows the same rule as `@strutvane/inspector` and `@strutvane/api-explorer`: after the permission itself it checks a random action on `observability` (a wildcard that reaches the resource refuses) and the action on a random resource; only when that one is allowed, a random action on a random resource tells a full `*` (which has just been shown not to reach `observability`, so the exact grant decides) from an action wildcard such as `*.view` (refused). Exact grants cost three checks, and the probe names are fixed per gate. Wildcards that reach `observability` (`*`, `*.view`, `observability.*`) still never admit, and tenant actors are still refused.
+
 ## 0.1.4
 
 ### Patch Changes
