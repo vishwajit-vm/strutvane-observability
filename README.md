@@ -73,6 +73,13 @@ import { ObservabilityMetricsGateToken, permissionGate } from '@strutvane/observ
 app.container.value(ObservabilityMetricsGateToken, permissionGate()) // needs the exact observability.view grant
 ```
 
+The gate admits a signed-in platform actor (no tenant) granted `observability.view` **by name**. A wildcard that reaches `observability` (`*`, `*.view`, `observability.*`) doesn't count, so operational data is never opened by accident. An admin role that holds `*` is admitted once `observability` is kept out of wildcards and the permission is granted by name, in `config/auth.ts`:
+
+```ts
+roles: { admin: { permissions: ['*', 'observability.view'] } },
+wildcardExclude: [/* the defaults you already list */ 'observability'],
+```
+
 Without a token or a gate, `GET /_strutvane/metrics` answers exactly like a path the app doesn't have.
 
 ## Safety rules

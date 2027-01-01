@@ -6,7 +6,9 @@
  *    header counts, never a query parameter: URLs end up in access logs.
  * 2. Otherwise, if the app bound a gate ({@link MetricsGate}), the gate decides.
  *    {@link permissionGate} is the usual one: a signed-in **platform** actor (no tenant: metrics
- *    cross tenants) holding the exact `observability.view` grant (wildcards refused).
+ *    cross tenants) holding the exact `observability.view` grant (a wildcard that reaches
+ *    `observability` doesn't count; an admin's `*` is fine once `observability` is kept out of
+ *    wildcards and granted by name).
  * 3. Neither: closed. A gate that throws or returns anything but `true` denies (fail closed).
  *
  * @module
@@ -74,9 +76,24 @@ export interface PermissionGateOptions {
  * grants the permission **exactly**. Without a permission provider nobody is admitted.
  *
  * **Why exact:** an administrator role often holds `*`. Operational data should be granted on
- * purpose, so the gate also asks for two permissions nobody can have been granted by name (a
- * random action on the resource, and the action on a random resource); if either is allowed,
- * the grant is a wildcard and the gate refuses.
+ * purpose, so after the permission itself the gate asks for permissions nobody can have been
+ * granted by name, made from a random word fixed per gate:
+ *
+ * 1. a random action on the permission's resource (`observability.<random>`): allowed means a
+ *    wildcard such as `*` or `observability.*` reaches this resource, so the gate refuses;
+ * 2. the permission's action on a random resource (`<random>.view`): allowed means a wildcard
+ *    such as `*.view` or `*` is held somewhere. When a random action on a random resource
+ *    (`<random>.<random>`) is allowed too, the actor holds a full `*`, and probe 1 has already
+ *    shown it doesn't reach this resource (in `@strutvane/auth`, because the resource is in
+ *    `wildcardExclude`), so the exact grant decides. Otherwise the action wildcard (`*.view`)
+ *    may be what grants the permission, and the gate refuses.
+ *
+ * So an `admin` with `*` is admitted once the role also grants `observability.view` and
+ * `config/auth.ts` lists `observability` in `wildcardExclude`. This is the rule of
+ * `@strutvane/inspector` and `@strutvane/api-explorer`; earlier versions of this gate refused
+ * every actor holding `*`, whatever was granted by name (observability#29). A provider that
+ * matches patterns inside a segment (`observability.v*`) or by regular expression can't be
+ * detected this way: grant the exact permission.
  *
  * @example
  * app.container.value(ObservabilityMetricsGateToken, permissionGate())
@@ -86,15 +103,23 @@ export function permissionGate(options: PermissionGateOptions = {}): MetricsGate
   const dot = permission.indexOf('.')
   const resource = permission.slice(0, dot)
   const action = permission.slice(dot + 1)
+  // Made once per gate: fixed random names, so a PermissionProvider that caches per permission
+  // string never grows from the probes.
+  const probe = `zprobe${randomBytes(8).toString('hex')}`
+  const anyActionProbe: `${string}.${string}` = `${resource}.${probe}`
+  const anyResourceProbe: `${string}.${string}` = `${probe}.${action}`
+  const fullWildcardProbe: `${string}.${string}` = `${probe}.${probe}`
   return async ({ actor, permissions }) => {
     if (actor === null || permissions === undefined) return false
     if (actor.tenantId !== undefined) return false
     if ((await permissions.can(actor, permission)).allowed !== true) return false
-    const probe = `zprobe${randomBytes(8).toString('hex')}`
     const [anyAction, anyResource] = await Promise.all([
-      permissions.can(actor, `${resource}.${probe}`),
-      permissions.can(actor, `${probe}.${action}`),
+      permissions.can(actor, anyActionProbe),
+      permissions.can(actor, anyResourceProbe),
     ])
-    return anyAction.allowed !== true && anyResource.allowed !== true
+    if (anyAction.allowed === true) return false
+    if (anyResource.allowed !== true) return true
+    // Asked only when an action wildcard showed up, so the usual exact grant costs three checks.
+    return (await permissions.can(actor, fullWildcardProbe)).allowed === true
   }
 }
