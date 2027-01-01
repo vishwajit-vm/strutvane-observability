@@ -63,6 +63,9 @@ describe('SQL attributes', () => {
       sql: "SELECT *\n FROM users WHERE name = $1 AND note = 'password=hunter2' AND x = E'a''b'",
       params: ['a@b.c'],
       durationMs: 3,
+      // Required by framework 0.7 (RFC-0042 O1); extra fields on a variable also suit 0.5/0.6.
+      startedAt: 0,
+      connection: 'default',
     }
     const attrs = dbSpanAttributes(event, 'postgres', redactor)
     expect(attrs['db.query.text']).toBe(
